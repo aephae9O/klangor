@@ -11,6 +11,46 @@ Player _player(String id) => Player(
     );
 
 void main() {
+  group('PlayerRepository protocol links (MA 2.10+ random wrapper ids)', () {
+    // Shape of players/all on MA 2.10: the wrapper id is random, our own
+    // Sendspin id only shows up in output_protocols.
+    final wrapper = Player.fromJson({
+      'player_id': 'up1a2b3c4d',
+      'name': "Harald's Phone",
+      'available': true,
+      'output_protocols': [
+        {'output_protocol_id': 'native'},
+        {'output_protocol_id': 'klangor_harald_CP2A.260', 'protocol_domain': 'sendspin'},
+      ],
+    });
+
+    setUp(() => PlayerRepository.learnProtocolLinks([_player('other')]));
+    tearDown(() => PlayerRepository.learnProtocolLinks([_player('other')]));
+
+    test('resolves our raw id to the randomly named wrapper', () {
+      final repo = PlayerRepository(() => [_player('other'), wrapper]);
+      expect(repo.resolvePlayerId('klangor_harald_CP2A.260'), 'klangor_harald_CP2A.260');
+
+      PlayerRepository.learnProtocolLinks([_player('other'), wrapper]);
+      expect(repo.resolvePlayerId('klangor_harald_CP2A.260'), 'up1a2b3c4d');
+      expect(PlayerRepository.idsMatch('other', 'klangor_harald_CP2A.260'), isFalse);
+    });
+
+    test('keeps links on an empty list, drops them when the wrapper is gone', () {
+      PlayerRepository.learnProtocolLinks([wrapper]);
+      PlayerRepository.learnProtocolLinks([]);
+      expect(PlayerRepository.idsMatch('up1a2b3c4d', 'klangor_harald_CP2A.260'), isTrue);
+
+      PlayerRepository.learnProtocolLinks([_player('other')]);
+      expect(PlayerRepository.idsMatch('up1a2b3c4d', 'klangor_harald_CP2A.260'), isFalse);
+    });
+
+    test('links survive the database round trip and copyWith', () {
+      final restored = Player.fromJson(wrapper.toJson()).copyWith(volumeLevel: 5);
+      expect(restored.outputProtocolIds, ['klangor_harald_CP2A.260']);
+    });
+  });
+
   group('PlayerRepository.idsMatch', () {
     test('matches identical ids', () {
       expect(PlayerRepository.idsMatch('klangor_harald', 'klangor_harald'), isTrue);

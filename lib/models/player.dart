@@ -18,6 +18,9 @@ class Player {
   final bool isExternalSource; // True when an external source (optical, Spotify, etc.) is active
   final String? appId; // The app_id from MA - 'music_assistant' when MA is playing, else external source
   final String? activeQueue; // The active_queue from MA - has value when MA is controlling playback
+  /// Ids of the protocol players (Sendspin, AirPlay, ...) MA has linked behind
+  /// this player. For our own phone this contains the Sendspin client id.
+  final List<String> outputProtocolIds;
 
   Player({
     required this.playerId,
@@ -37,6 +40,7 @@ class Player {
     this.isExternalSource = false,
     this.appId,
     this.activeQueue,
+    this.outputProtocolIds = const [],
   });
 
   /// Create a copy of this Player with some fields replaced
@@ -58,6 +62,7 @@ class Player {
     bool? isExternalSource,
     String? appId,
     String? activeQueue,
+    List<String>? outputProtocolIds,
   }) {
     return Player(
       playerId: playerId ?? this.playerId,
@@ -77,6 +82,7 @@ class Player {
       isExternalSource: isExternalSource ?? this.isExternalSource,
       appId: appId ?? this.appId,
       activeQueue: activeQueue ?? this.activeQueue,
+      outputProtocolIds: outputProtocolIds ?? this.outputProtocolIds,
     );
   }
 
@@ -95,6 +101,18 @@ class Player {
   // This excludes pre-configured MA speaker groups which have groupMembers but no syncedTo
   // Used for yellow border highlight - only shows for players the user manually synced
   bool get isManuallySynced => syncedTo != null;
+
+  /// Protocol player ids from MA's `output_protocols` list. "native" is a
+  /// placeholder for the player's own output, not a player id.
+  static List<String> parseOutputProtocolIds(dynamic outputProtocols) {
+    if (outputProtocols is! List) return const [];
+    return outputProtocols
+        .whereType<Map>()
+        .map((p) => p['output_protocol_id'])
+        .whereType<String>()
+        .where((id) => id != 'native')
+        .toList();
+  }
 
   factory Player.fromJson(Map<String, dynamic> json) {
     // Extract current_item_id from current_media if available
@@ -229,6 +247,7 @@ class Player {
       isExternalSource: isExternalSource,
       appId: appId,
       activeQueue: activeQueue,
+      outputProtocolIds: parseOutputProtocolIds(json['output_protocols']),
     );
   }
 
@@ -251,6 +270,10 @@ class Player {
       'is_external_source': isExternalSource,
       if (appId != null) 'app_id': appId,
       if (activeQueue != null) 'active_queue': activeQueue,
+      if (outputProtocolIds.isNotEmpty)
+        'output_protocols': [
+          for (final id in outputProtocolIds) {'output_protocol_id': id},
+        ],
     };
   }
 }

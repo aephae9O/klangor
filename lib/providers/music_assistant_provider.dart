@@ -977,6 +977,7 @@ class MusicAssistantProvider with ChangeNotifier {
           _logger.log('⚠️ Error parsing cached player: $e');
         }
       }
+      PlayerRepository.learnProtocolLinks(players);
 
       if (players.isNotEmpty) {
         _availablePlayers = players;
@@ -3162,6 +3163,18 @@ class MusicAssistantProvider with ChangeNotifier {
       final playerId = event['player_id'] as String?;
       if (playerId == null) return;
 
+      // MA can link our Sendspin player to its wrapper only after player_added
+      // was sent, so the list loaded then may not contain the link yet.
+      final rawLocalId = _sendspinService?.playerId;
+      if (rawLocalId != null &&
+          !PlayerRepository.idsMatch(playerId, rawLocalId) &&
+          Player.parseOutputProtocolIds(event['output_protocols'])
+              .any((id) => id.toLowerCase() == rawLocalId.toLowerCase())) {
+        _logger.log('🔗 Local player is now linked to $playerId - reloading players');
+        await _loadAndSelectPlayers(forceRefresh: true);
+        notifyListeners();
+      }
+
       // Check if this event is for the selected player - also check translated Cast<->Sendspin IDs
       // Events may come with Cast ID but selected player uses Sendspin ID (or vice versa)
       if (_selectedPlayer != null) {
@@ -4525,6 +4538,10 @@ class MusicAssistantProvider with ChangeNotifier {
       final builtinPlayerId = await SettingsService.getBuiltinPlayerId();
 
       _logger.log('🎛️ getPlayers returned ${allPlayers.length} players:');
+      for (final p in allPlayers) {
+        _logger.log('   • ${p.name}: id=${p.playerId}, provider=${p.provider}, '
+            'available=${p.available}, protocols=${p.outputProtocolIds}');
+      }
 
       int filteredCount = 0;
 
@@ -6187,7 +6204,9 @@ class MusicAssistantProvider with ChangeNotifier {
   // ============================================================================
 
   Future<List<Player>> getPlayers() async {
-    return await _api?.getPlayers() ?? [];
+    final players = await _api?.getPlayers() ?? <Player>[];
+    PlayerRepository.learnProtocolLinks(players);
+    return players;
   }
 
   Future<PlayerQueue?> getQueue(String playerId) async {

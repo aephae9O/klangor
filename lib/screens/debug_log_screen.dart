@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../services/debug_logger.dart';
@@ -57,8 +59,15 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
     try {
       final report = await _logger.generateBugReport();
 
-      await Share.share(
-        report,
+      // Share as a file: the persisted log can be ~1 MB, and as plain text that
+      // exceeds Android's Binder limit (TransactionTooLargeException).
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/klangor_bug_report.txt');
+      await file.writeAsString(report);
+      if (!mounted) return;
+
+      await Share.shareXFiles(
+        [XFile(file.path, mimeType: 'text/plain')],
         subject: S.of(context)!.appBugReport,
       );
     } finally {

@@ -47,7 +47,10 @@ class PlayerHandle {
 /// Single owner of Music Assistant player-id resolution.
 ///
 /// Newer Music Assistant versions wrap Sendspin-registered players behind a
-/// `universal_player` entry whose id is `"up" + lowercase(original id)`. Any
+/// `universal_player` entry. Up to MA 2.9 its id was
+/// `"up" + lowercase(original id)`; since MA 2.10 it is `"up"` plus random hex,
+/// so the only way to find it is the `output_protocols` list MA reports on the
+/// wrapper - see [learnProtocolLinks]. Any
 /// code that compares or sends a stored/raw player id (e.g. from
 /// `SettingsService.getBuiltinPlayerId()`) against MA's live player list must
 /// go through [idsMatch]/[resolve] rather than comparing raw strings
@@ -63,8 +66,25 @@ class PlayerRepository {
 
   PlayerRepository(this._players);
 
+  /// Protocol player id (lowercase) -> id of the live player wrapping it.
+  /// Static because [idsMatch] is used statically throughout the app.
+  static Map<String, String> _wrapperByProtocolId = {};
+
+  /// Remember which live player wraps which protocol player. Call with every
+  /// complete player list received; replaces the previous links. An empty list
+  /// is ignored, as that is also what a failed fetch returns.
+  static void learnProtocolLinks(List<Player> players) {
+    if (players.isEmpty) return;
+    _wrapperByProtocolId = {
+      for (final p in players)
+        for (final id in p.outputProtocolIds) id.toLowerCase(): p.playerId,
+    };
+  }
+
   static bool idsMatch(String playerId, String otherId) =>
-      playerId == otherId || playerId.toLowerCase() == 'up${otherId.toLowerCase()}';
+      playerId == otherId ||
+      _wrapperByProtocolId[otherId.toLowerCase()] == playerId ||
+      playerId.toLowerCase() == 'up${otherId.toLowerCase()}';
 
   /// Resolve a stored/raw player id to whatever id Music Assistant is
   /// actually using for that player right now.

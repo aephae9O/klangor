@@ -58,6 +58,9 @@ class SendspinService {
   String? _playerId;
   String? _playerName;
   String? _connectedUrl;
+  // Whether _connectedUrl is the MA proxy, which drops us unless we send the
+  // auth message first - a reconnect has to repeat that.
+  bool _connectedWithProxyAuth = false;
 
   String? get playerId => _playerId;
   String? get playerName => _playerName;
@@ -221,6 +224,7 @@ class SendspinService {
 
       _channel = IOWebSocketChannel(webSocket);
       _connectedUrl = url;
+      _connectedWithProxyAuth = useProxyAuth;
 
       // Set up message listener BEFORE sending hello
       _channel!.stream.listen(
@@ -696,7 +700,7 @@ class SendspinService {
       _logger.log('Sendspin: Attempting reconnection...');
       if (_connectedUrl == null) return;
 
-      final connected = await connectWithUrl(_connectedUrl!);
+      final connected = await connectWithUrl(_connectedUrl!, useProxyAuth: _connectedWithProxyAuth);
       if (!connected && !_isDisposed) {
         _reconnectDelay = _reconnectDelay * 2;
         if (_reconnectDelay > _maxReconnectDelay) _reconnectDelay = _maxReconnectDelay;

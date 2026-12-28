@@ -1,47 +1,17 @@
-import 'dart:io';
 import 'dart:ui' as ui;
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 import 'debug_logger.dart';
 import 'settings_service.dart';
 
-/// Service to generate unique per-device player IDs
-/// Uses stable device identifiers (ANDROID_ID) combined with MA username
-/// to create persistent player IDs that survive storage wipes and support
-/// multiple devices per account
+/// Owns the persistent player ID this app install registers with at Music
+/// Assistant.
 class DeviceIdService {
+  // The ID in use right now (also read by SettingsService.getBuiltinPlayerId)
   static const String _keyLocalPlayerId = 'local_player_id';
+  // One ID per MA user, so switching accounts and back reuses the same player
+  static const String _keyPlayerIdForUserPrefix = 'local_player_id_for_';
   static final _logger = DebugLogger();
-
-  // Cache stable device ID to avoid repeated platform calls
-  static String? _cachedStableDeviceId;
-
-  /// Get stable device identifier that persists across storage wipes
-  /// - Android: Uses ANDROID_ID (persists until factory reset)
-  /// - iOS: Uses identifierForVendor (persists until app reinstall)
-  static Future<String> _getStableDeviceId() async {
-    if (_cachedStableDeviceId != null) {
-      return _cachedStableDeviceId!;
-    }
-
-    final deviceInfo = DeviceInfoPlugin();
-
-    if (Platform.isAndroid) {
-      final android = await deviceInfo.androidInfo;
-      // ANDROID_ID is unique per device+user combo, persists across storage wipes
-      // Only resets on factory reset
-      _cachedStableDeviceId = android.id;
-    } else if (Platform.isIOS) {
-      final ios = await deviceInfo.iosInfo;
-      // identifierForVendor persists across app updates but resets on reinstall
-      _cachedStableDeviceId = ios.identifierForVendor ?? 'unknown_ios';
-    } else {
-      // Fallback for other platforms (web, desktop)
-      _cachedStableDeviceId = 'unknown_platform';
-    }
-
-    return _cachedStableDeviceId!;
-  }
 
   /// Detect if device is a tablet based on screen size
   /// Uses the standard 600dp threshold (shortest side >= 600 = tablet)
@@ -56,64 +26,42 @@ class DeviceIdService {
     }
   }
 
-  /// Get or generate a unique player ID for this device
-  /// Format: klangor_{username}_{deviceId} or klangor_{deviceId}
+  /// Get the player ID of this app install, creating it on first use.
+  /// Format: klangor_{username}_{random}
   ///
-  /// Key behaviors:
-  /// - Uses stable device ID that survives storage wipes
-  /// - Includes MA username to support multiple devices per account
-  /// - Regenerates if username changes (user logged in with different account)
+  /// The ID is generated once per MA user and then kept for good, because
+  /// Music Assistant treats a changed ID as a new player (empty queue, default
+  /// settings, stale entry left behind). It must not be derived from anything
+  /// that can change: up to 4.1.9 it ended in Android's Build.ID, which changes
+  /// with OS updates and is identical on all devices running the same build.
+  /// An ID stored by those versions is kept as it is.
   static Future<String> getOrCreateDevicePlayerId() async {
     final prefs = await SharedPreferences.getInstance();
-    final stableDeviceId = await _getStableDeviceId();
-    final maUsername = await SettingsService.getUsername();
+    final username = (await SettingsService.getUsername() ?? '').toLowerCase();
+    final activeId = prefs.getString(_keyLocalPlayerId);
 
-    // Generate expected ID based on current username and device
-    // Use shorter device ID suffix (first 8 chars) to keep ID reasonable length
-    final deviceIdSuffix = stableDeviceId.length > 8
-        ? stableDeviceId.substring(0, 8)
-        : stableDeviceId;
+    // Username not known (yet): no reason to give up the ID we have.
+    if (username.isEmpty && activeId != null) return activeId;
 
-    final expectedId = maUsername != null && maUsername.isNotEmpty
-        ? 'klangor_${maUsername}_$deviceIdSuffix'
-        : 'klangor_$deviceIdSuffix';
-
-    // Check if we already have the correct ID
-    final existingId = prefs.getString(_keyLocalPlayerId);
-    if (existingId == expectedId) {
-      _logger.log('Using existing player ID: $expectedId');
-      return expectedId;
-    }
-
-    // ID needs to be updated (first login, username changed, or migration)
-    if (existingId != null) {
-      _logger.log('Updating player ID from $existingId to $expectedId');
+    final userKey = '$_keyPlayerIdForUserPrefix$username';
+    var playerId = prefs.getString(userKey);
+    if (playerId != null) {
+      _logger.log('Using existing player ID: $playerId');
     } else {
-      _logger.log('Generated new player ID: $expectedId');
+      final idPrefix = username.isEmpty ? 'klangor_' : 'klangor_${username}_';
+      if (activeId != null && activeId.toLowerCase().startsWith(idPrefix)) {
+        playerId = activeId;
+        _logger.log('Keeping player ID from earlier version: $playerId');
+      } else {
+        playerId = '$idPrefix${const Uuid().v4().substring(0, 8)}';
+        _logger.log('Generated new player ID: $playerId');
+      }
+      await prefs.setString(userKey, playerId);
     }
 
-    await prefs.setString(_keyLocalPlayerId, expectedId);
-    return expectedId;
-  }
-
-  /// Adopt an existing player ID (used when claiming a ghost player)
-  static Future<void> adoptPlayerId(String playerId) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyLocalPlayerId, playerId);
-    _logger.log('Adopted player ID: $playerId');
-  }
-
-  /// Check if this is a fresh installation (no player ID stored yet)
-  static Future<bool> isFreshInstallation() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keyLocalPlayerId) == null;
-  }
-
-  /// Force regeneration of player ID on next call
-  /// Useful after login/logout to ensure ID matches current user
-  static Future<void> invalidateCachedId() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_keyLocalPlayerId);
-    _logger.log('Invalidated cached player ID');
+    if (activeId != playerId) {
+      await prefs.setString(_keyLocalPlayerId, playerId);
+    }
+    return playerId;
   }
 }

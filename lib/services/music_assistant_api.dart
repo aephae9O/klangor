@@ -13,7 +13,6 @@ import '../models/provider_manifest.dart';
 import '../models/recommendation_folder.dart';
 import 'debug_logger.dart';
 import 'settings_service.dart';
-import 'device_id_service.dart';
 import 'retry_helper.dart';
 import 'client_certificate_service.dart';
 import 'auth/auth_manager.dart';
@@ -2997,123 +2996,6 @@ class MusicAssistantAPI {
   // work reliably and actually CAUSED corrupt player entries in settings.json.
   // Ghost player cleanup must be done manually by editing settings.json while MA is stopped.
   // See PLAYER_LIFECYCLE_GUIDE.md for the correct procedure.
-
-  /// Find an unavailable ghost player that matches the owner name pattern
-  /// Used to "adopt" a previous installation's player ID instead of creating a new ghost
-  /// Returns the player ID to adopt, or null if no match found
-  Future<String?> findAdoptableGhostPlayer(String ownerName) async {
-    try {
-      _logger.log('Ghost adoption: Looking for existing player for "$ownerName"');
-
-      final allPlayers = await getPlayers();
-
-      // Build the expected player name pattern (e.g., "Chris' Phone" or "Chris's Phone")
-      final expectedName1 = ownerName.endsWith('s')
-          ? "$ownerName' Phone"
-          : "$ownerName's Phone";
-      final expectedName2 = "$ownerName's Phone"; // Always check this variant too
-
-      _logger.log('Ghost adoption: Searching for "$expectedName1" or "$expectedName2"');
-
-      // Find players that match the name pattern
-      // Prioritize: 1) klangor_ + unavailable, 2) klangor_ + available, 3) other unavailable
-      // Key insight: When app disconnects cleanly, player may still show as "available"
-      // So we must also adopt available klangor_ players to prevent ghost accumulation
-      Player? matchedPlayer;
-      int matchPriority = 0; // Higher = better match
-
-      for (final player in allPlayers) {
-        final nameMatch = player.name == expectedName1 ||
-                         player.name == expectedName2 ||
-                         player.name.toLowerCase() == expectedName1.toLowerCase() ||
-                         player.name.toLowerCase() == expectedName2.toLowerCase();
-
-        if (nameMatch) {
-          final isKlangorPlayer = player.playerId.startsWith('klangor_');
-          final isUnavailable = !player.available;
-
-          // Priority scoring: klangor prefix (2 points) + unavailable (1 point)
-          final priority = (isKlangorPlayer ? 2 : 0) + (isUnavailable ? 1 : 0);
-
-          _logger.log('Ghost adoption: Found "${player.name}" (${player.playerId}) '
-                     'available=${player.available} priority=$priority');
-
-          if (priority > matchPriority) {
-            matchedPlayer = player;
-            matchPriority = priority;
-
-            // Perfect match: klangor_ and unavailable
-            if (priority == 3) {
-              break;
-            }
-          }
-        }
-      }
-
-      if (matchedPlayer != null) {
-        _logger.log('Ghost adoption: Will adopt "${matchedPlayer.name}"');
-
-        // CRITICAL: Verify the player's config is not corrupted before adopting
-        // Corrupted configs (missing player_id field) cause error 999 on playback
-        final configValid = await _verifyPlayerConfig(matchedPlayer.playerId);
-        if (!configValid) {
-          _logger.log('Ghost adoption: Player config corrupted, skipping');
-          return null;
-        }
-
-        return matchedPlayer.playerId;
-      }
-
-      _logger.log('Ghost adoption: No existing player found');
-      return null;
-    } catch (e) {
-      _logger.log('Ghost adoption: Error - $e');
-      return null;
-    }
-  }
-
-  /// Verify a player's config is complete and not corrupted
-  /// Returns true if config is valid, false if corrupted or missing required fields
-  Future<bool> _verifyPlayerConfig(String playerId) async {
-    try {
-      _logger.log('🔍 Verifying player config for: $playerId');
-
-      // Try to get player config - this will fail with error 999 if corrupted
-      final response = await _sendCommand(
-        'config/players/get',
-        args: {'player_id': playerId},
-      );
-
-      final result = response['result'];
-      if (result == null) {
-        _logger.log('⚠️ Player config returned null');
-        return false;
-      }
-
-      // Check for required fields that indicate a complete config
-      final hasPlayerId = result['player_id'] != null;
-      final hasProvider = result['provider'] != null;
-
-      if (!hasPlayerId || !hasProvider) {
-        _logger.log('⚠️ Player config missing required fields: player_id=$hasPlayerId, provider=$hasProvider');
-        return false;
-      }
-
-      _logger.log('✅ Player config is valid');
-      return true;
-    } catch (e) {
-      // Error 999 with "player_id missing" means corrupted config
-      final errorStr = e.toString();
-      if (errorStr.contains('999') || errorStr.contains('player_id') || errorStr.contains('missing')) {
-        _logger.log('⚠️ Player config is corrupted: $e');
-        return false;
-      }
-      // Other errors might just mean config doesn't exist yet (which is fine for new players)
-      _logger.log('⚠️ Could not verify player config: $e');
-      // For ghost adoption, if we can't verify, safer to skip
-      return false;
-    }
-  }
 
   /// Send player state update to server
   /// Fixed: Server expects state as a dataclass object, not a string

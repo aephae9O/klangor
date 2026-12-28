@@ -1504,7 +1504,6 @@ class MusicAssistantProvider with ChangeNotifier {
       // Load available music providers and user's filter preferences
       await loadMusicProviders();
 
-      await _tryAdoptGhostPlayer();
       await _registerLocalPlayer();
       await _loadAndSelectPlayers(coldStart: true);
 
@@ -2334,30 +2333,6 @@ class MusicAssistantProvider with ChangeNotifier {
     // live. If AA's prev/pause/next ever appear dead again, the presence of
     // this line (vs. its absence) in the log pinpoints whether wiring ran.
     _logger.log('🎵 Audio handler transport callbacks wired');
-  }
-
-  Future<bool> _tryAdoptGhostPlayer() async {
-    if (_api == null) return false;
-
-    try {
-      final isFresh = await DeviceIdService.isFreshInstallation();
-      if (!isFresh) return false;
-
-      final ownerName = await SettingsService.getOwnerName();
-      if (ownerName == null || ownerName.isEmpty) return false;
-
-      _logger.log('👻 Fresh install detected, searching for adoptable ghost for "$ownerName"...');
-      final adoptableId = await _api!.findAdoptableGhostPlayer(ownerName);
-      if (adoptableId == null) return false;
-
-      _logger.log('👻 Found adoptable ghost: $adoptableId');
-      await DeviceIdService.adoptPlayerId(adoptableId);
-      _logger.log('✅ Successfully adopted ghost player');
-      return true;
-    } catch (e) {
-      _logger.log('⚠️ Ghost adoption failed (non-fatal): $e');
-      return false;
-    }
   }
 
   /// Parse server version into components for version comparisons

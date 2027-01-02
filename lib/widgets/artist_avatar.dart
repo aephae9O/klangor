@@ -6,9 +6,10 @@ import '../providers/music_assistant_provider.dart';
 import '../services/image_prefetch_service.dart';
 import '../services/debug_logger.dart';
 
-/// A CircleAvatar that shows the artist image from Music Assistant.
+/// The artist image from Music Assistant as a rounded square, like album covers.
 class ArtistAvatar extends StatefulWidget {
   final Artist artist;
+  /// Half the edge length
   final double radius;
   final int imageSize;
   final String? heroTag;
@@ -37,9 +38,13 @@ class _ArtistAvatarState extends State<ArtistAvatar> {
     // "did that change" that's worth chasing instead of just not caching.
     final imageUrl = context.read<MusicAssistantProvider>().getImageUrl(widget.artist, size: widget.imageSize);
 
+    // Same corners as album covers: 8 in lists, 12 in grids
+    final borderRadius = BorderRadius.circular(widget.radius > 32 ? 12 : 8);
+
     Widget avatarContent;
     if (imageUrl != null) {
-      avatarContent = ClipOval(
+      avatarContent = ClipRRect(
+        borderRadius: borderRadius,
         child: CachedNetworkImage(
           imageUrl: imageUrl,
           width: widget.radius * 2,
@@ -68,9 +73,11 @@ class _ArtistAvatarState extends State<ArtistAvatar> {
         ),
       );
     } else {
-      avatarContent = CircleAvatar(
-        radius: widget.radius,
-        backgroundColor: colorScheme.surfaceVariant,
+      avatarContent = Container(
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceVariant,
+          borderRadius: borderRadius,
+        ),
         child: Icon(Icons.person_rounded, color: colorScheme.onSurfaceVariant),
       );
     }

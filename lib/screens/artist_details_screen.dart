@@ -982,7 +982,8 @@ class _ArtistDetailsScreenState extends State<ArtistDetailsScreen> with LibraryS
                   const SizedBox(height: 60),
                   Hero(
                     tag: HeroTags.artistImage + (widget.artist.uri ?? widget.artist.itemId) + _heroTagSuffix,
-                    child: ClipOval(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
                       child: Container(
                         width: coverSize,
                         height: coverSize,

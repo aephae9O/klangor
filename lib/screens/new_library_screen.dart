@@ -4208,11 +4208,11 @@ class _NewLibraryScreenState extends State<NewLibraryScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          // Use LayoutBuilder to get available width for proper circle sizing
+          // Use LayoutBuilder to get available width for square sizing
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
-                // Use the smaller dimension to ensure a circle
+                // Use the smaller dimension to ensure a square
                 final size = constraints.maxWidth < constraints.maxHeight
                     ? constraints.maxWidth
                     : constraints.maxHeight;

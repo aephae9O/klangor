@@ -291,7 +291,7 @@ class _ArtistCardState extends State<ArtistCard> with LibraryStatusMixin {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            // Artist image - circular
+            // Artist image - rounded square, same as AlbumCard
             // PERF: Use AspectRatio instead of LayoutBuilder to provide fixed geometry
             // before Hero animation starts. This prevents grey icon flash caused by
             // dynamic sizing inside the Hero widget.
@@ -299,7 +299,8 @@ class _ArtistCardState extends State<ArtistCard> with LibraryStatusMixin {
               aspectRatio: 1.0,
               child: Hero(
                 tag: HeroTags.artistImage + (widget.artist.uri ?? widget.artist.itemId) + suffix,
-                child: ClipOval(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
                   child: Container(
                     color: colorScheme.surfaceVariant,
                     child: imageUrl != null

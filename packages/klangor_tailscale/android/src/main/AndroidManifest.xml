@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <!-- Without this, Android 11+ silently drops the broadcast to Tailscale -->
+    <queries>
+        <package android:name="com.tailscale.ipn" />
+    </queries>
+</manifest>

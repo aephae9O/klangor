@@ -1,0 +1,19 @@
+name: klangor_tailscale
+description: Turns on the Tailscale app's VPN. A plugin (not MainActivity code) so it also works when Android Auto starts the engine without an activity.
+version: 1.0.0
+publish_to: 'none'
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+  flutter: ">=3.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.klangor.tailscale
+        pluginClass: KlangorTailscalePlugin

@@ -1,7 +1,7 @@
 name: klangor
 description: A minimalistic Music Assistant client built with Flutter, forked from Ensemble
 publish_to: 'none'
-version: 4.1.11
+version: 4.1.12
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -58,6 +58,10 @@ dependencies:
   # packages/flutter_pcm_sound/PATCHES.md.
   flutter_pcm_sound:
     path: packages/flutter_pcm_sound
+
+  # Turns on the Tailscale app when the server is only reachable through it
+  klangor_tailscale:
+    path: packages/klangor_tailscale
 
   # File access (client certificate import)
   file_picker: ^11.0.2

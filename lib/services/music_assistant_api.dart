@@ -13,6 +13,7 @@ import '../models/provider_manifest.dart';
 import '../models/recommendation_folder.dart';
 import 'debug_logger.dart';
 import 'settings_service.dart';
+import 'tailscale_service.dart';
 import 'retry_helper.dart';
 import 'client_certificate_service.dart';
 import 'auth/auth_manager.dart';
@@ -112,6 +113,8 @@ class MusicAssistantAPI {
 
     try {
       _updateConnectionState(MAConnectionState.connecting);
+
+      await TailscaleService.ensureForServer(serverUrl);
 
       // Load and cache custom port setting
       _cachedCustomPort = await SettingsService.getWebSocketPort();

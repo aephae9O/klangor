@@ -1,0 +1,18 @@
+group 'com.klangor.tailscale'
+version '1.0'
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'com.klangor.tailscale'
+    compileSdkVersion 33
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    defaultConfig {
+        minSdkVersion 21
+    }
+}

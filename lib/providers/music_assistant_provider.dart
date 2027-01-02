@@ -2167,6 +2167,23 @@ class MusicAssistantProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  /// The phone switched networks (e.g. home Wi-Fi to mobile data) without
+  /// ever being offline. Keeps the connection if it survived the switch, so
+  /// music isn't interrupted needlessly.
+  Future<void> handleNetworkSwitch() async {
+    if (_connectionState == MAConnectionState.connected ||
+        _connectionState == MAConnectionState.authenticated) {
+      final alive = await _api?.checkConnection(
+        timeout: const Duration(seconds: 5),
+        reconnectDelay: Duration.zero,
+      );
+      _logger.log('📶 Connection after network switch: ${alive == true ? "still alive" : "lost, reconnecting"}');
+    } else {
+      // Don't wait for the backoff of the running retry loop
+      await checkAndReconnect();
+    }
+  }
+
   Future<void> checkAndReconnect() async {
     // Deduplicate: if a reconnect is already in progress, join it
     if (_reconnectInProgress != null) {

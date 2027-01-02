@@ -31,6 +31,7 @@ class MusicAssistantAPI {
   final String serverUrl;
   final AuthManager authManager;
   WebSocketChannel? _channel;
+  StreamSubscription<dynamic>? _channelSubscription;
   final _uuid = const Uuid();
   final _logger = DebugLogger();
 
@@ -225,11 +226,22 @@ class MusicAssistantAPI {
       // Routed through the client-cert fallback so a server that doesn't
       // require mTLS still connects even when a certificate is configured
       // (e.g. it's only needed for a different, direct connection path).
-      final webSocket = await ClientCertificateService.instance.runWithCertFallback(
+      final connecting = ClientCertificateService.instance.runWithCertFallback(
         () => WebSocket.connect(
           wsUrl,
           headers: headers.isNotEmpty ? headers : null,
         ),
+      );
+      // Without a limit, an attempt started on a network that is just going
+      // away (leaving home Wi-Fi) blocks all retries until the OS gives up
+      // on the TCP connect, which takes minutes.
+      final webSocket = await connecting.timeout(
+        _socketConnectTimeout,
+        onTimeout: () {
+          // Don't leak the socket if it does open later
+          connecting.then((socket) => socket.close()).ignore();
+          throw TimeoutException('WebSocket connect timeout');
+        },
       );
       _channel = IOWebSocketChannel(webSocket);
 
@@ -237,7 +249,7 @@ class MusicAssistantAPI {
       _connectionCompleter = Completer<void>();
 
       // Listen to messages
-      final subscription = _channel!.stream.listen(
+      final subscription = _channelSubscription = _channel!.stream.listen(
         _handleMessage,
         onError: (error) {
           _logger.log('WebSocket error: $error');
@@ -3607,6 +3619,8 @@ class MusicAssistantAPI {
 
   void _updateConnectionState(MAConnectionState state) {
     _currentState = state;
+    // A socket can still report its end after dispose()
+    if (_connectionStateController.isClosed) return;
     _connectionStateController.add(state);
   }
 
@@ -3631,21 +3645,40 @@ class MusicAssistantAPI {
       return;
     }
 
+    await checkConnection();
+  }
+
+  /// Ask the server for a sign of life. If none comes, drop the dead socket
+  /// and reconnect. Returns whether the connection was alive.
+  ///
+  /// After a network switch a socket can look open for minutes although
+  /// nothing gets through any more.
+  Future<bool> checkConnection({
+    Duration timeout = const Duration(seconds: 10),
+    Duration reconnectDelay = Timings.reconnectDelay,
+  }) async {
+    final checkedChannel = _channel;
     try {
-      // Send a lightweight command to check connection is alive
-      // Using 'info' as it's a valid MA command
-      await _sendCommand('info').timeout(
-        const Duration(seconds: 10),
-        onTimeout: () {
-          _logger.log('Heartbeat timeout - connection may be stale');
-          return <String, dynamic>{};
-        },
-      );
+      // Using 'info' as it's a valid, lightweight MA command
+      await _sendCommand('info').timeout(timeout);
+      return true;
     } catch (e) {
-      _logger.log('Heartbeat failed: $e');
-      // Connection may be dead, trigger reconnect
+      // Already replaced or closed while we were waiting
+      if (_isDisposed || checkedChannel == null || !identical(_channel, checkedChannel)) {
+        return false;
+      }
+      _logger.log('Connection check failed, reconnecting: $e');
+      _stopHeartbeat();
+      // Detach first, so the old socket's late close event can't disturb
+      // the new connection.
+      unawaited(_channelSubscription?.cancel());
+      _channelSubscription = null;
+      unawaited(checkedChannel.sink.close());
+      _channel = null;
+      _isAuthenticated = false;
       _updateConnectionState(MAConnectionState.error);
-      _reconnect();
+      unawaited(_reconnect(initialDelay: reconnectDelay));
+      return false;
     }
   }
 
@@ -3675,7 +3708,9 @@ class MusicAssistantAPI {
   // hammering it every Timings.reconnectDelay forever.
   static const Duration _maxReconnectDelay = Duration(seconds: 30);
 
-  Future<void> _reconnect() async {
+  static const Duration _socketConnectTimeout = Duration(seconds: 15);
+
+  Future<void> _reconnect({Duration initialDelay = Timings.reconnectDelay}) async {
     // Don't reconnect if disposed
     if (_isDisposed) {
       _logger.log('Reconnect: API disposed, skipping');
@@ -3709,8 +3744,9 @@ class MusicAssistantAPI {
 
     try {
       var delay = Timings.reconnectDelay;
+      var wait = initialDelay;
       while (true) {
-        await Future.delayed(delay);
+        await Future.delayed(wait);
 
         // Check again after delay
         if (_isDisposed ||
@@ -3726,6 +3762,7 @@ class MusicAssistantAPI {
           _logger.log('Reconnection attempt failed, retrying in ${delay.inSeconds}s: $e');
           delay = delay * 2;
           if (delay > _maxReconnectDelay) delay = _maxReconnectDelay;
+          wait = delay;
         }
       }
     } finally {

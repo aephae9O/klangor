@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -169,14 +170,16 @@ class _MusicAssistantAppState extends State<MusicAssistantApp> with WidgetsBindi
   StreamSubscription? _volumeDownSub;
   StreamSubscription? _absoluteVolumeSub;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
-  // Tracks the last known connectivity so the reconnect check only fires on
-  // the none -> has-connectivity transition (regained network), not on
-  // every connectivity event (e.g. wifi -> mobile data while already online).
-  // Starts false (pessimistic) rather than assuming connectivity at launch -
-  // checkAndReconnect() is cheap/idempotent when already connected, so the
-  // worst case for a wrong guess here is one redundant verification pass,
-  // not a wrong guess silently skipping a real reconnect need.
+  // Tracks the last known connectivity, to tell "back online" from a switch
+  // between networks. Starts false (pessimistic) rather than assuming
+  // connectivity at launch - checkAndReconnect() is cheap/idempotent when
+  // already connected, so the worst case for a wrong guess here is one
+  // redundant verification pass.
   bool _hadConnectivity = false;
+  // Wi-Fi/mobile/ethernet in use, without VPN: turning Tailscale on is not a
+  // network switch.
+  Set<ConnectivityResult> _lastTransports = {};
+  Timer? _networkSwitchTimer;
   String? _lastSelectedPlayerId;
   RawPlayerId? _builtinPlayerId;
 
@@ -220,19 +223,34 @@ class _MusicAssistantAppState extends State<MusicAssistantApp> with WidgetsBindi
     }
   }
 
-  /// Reconnect promptly when the network comes back, instead of relying on
-  /// the background reconnect backoff loop or waiting for the user to
-  /// foreground the app. Only fires on the none -> connected transition.
+  /// Reconnect promptly when the network comes back or changes, instead of
+  /// relying on the background reconnect backoff loop or waiting for the
+  /// user to foreground the app.
   void _initConnectivityWatcher() {
     _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
       final hasConnectivity = results.any((r) => r != ConnectivityResult.none);
+      final transports = results.toSet()
+        ..removeAll({ConnectivityResult.none, ConnectivityResult.vpn});
       if (hasConnectivity && !_hadConnectivity) {
         _logger.log('📶 Network connectivity restored - checking WebSocket connection...');
+        _networkSwitchTimer?.cancel();
         _musicProvider.checkAndReconnect().catchError((e) {
           _logger.log('⚠️ checkAndReconnect (connectivity restored) failed: $e');
         });
+      } else if (transports.isNotEmpty &&
+          _lastTransports.isNotEmpty &&
+          !setEquals(transports, _lastTransports)) {
+        _logger.log('📶 Network switched: ${_lastTransports.map((t) => t.name).join("+")} -> ${transports.map((t) => t.name).join("+")}');
+        // Android reports a switch as a burst of events - wait for the last
+        _networkSwitchTimer?.cancel();
+        _networkSwitchTimer = Timer(const Duration(seconds: 1), () {
+          _musicProvider.handleNetworkSwitch().catchError((e) {
+            _logger.log('⚠️ handleNetworkSwitch failed: $e');
+          });
+        });
       }
       _hadConnectivity = hasConnectivity;
+      if (transports.isNotEmpty) _lastTransports = transports;
     });
   }
 
@@ -314,6 +332,7 @@ class _MusicAssistantAppState extends State<MusicAssistantApp> with WidgetsBindi
     _volumeDownSub?.cancel();
     _absoluteVolumeSub?.cancel();
     _connectivitySub?.cancel();
+    _networkSwitchTimer?.cancel();
     _hardwareVolumeService.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

@@ -2850,6 +2850,7 @@ class MusicAssistantProvider with ChangeNotifier {
   /// This is called when audio streaming ends (pause, stop, track end, etc.)
   void _handleSendspinStreamEnd() async {
     final generationAtStart = _streamGeneration;
+    _pcmAudioPlayer?.endSkipDiscard();
     // Use position tracker (server-synced) instead of PCM elapsed time which resets to 0 each stream
     final lastPosition = _positionTracker.currentPosition;
     _logger.log('🎵 Sendspin: Stream ended at position ${lastPosition.inSeconds}s');
@@ -6670,7 +6671,7 @@ class MusicAssistantProvider with ChangeNotifier {
         // Stop current audio immediately - fire and forget, but log errors.
         // Not user-initiated: the next track's stream/start follows shortly -
         // see PcmAudioPlayer.pause doc comment.
-        unawaited((_pcmAudioPlayer?.pause(isUserInitiated: false) ?? Future.value(false)).catchError((e) {
+        unawaited((_pcmAudioPlayer?.pause(isUserInitiated: false, discardIncoming: true) ?? Future.value(false)).catchError((e) {
           _logger.log('⚠️ PCM pause error on next (non-blocking): $e');
           return false;
         }));
@@ -6692,7 +6693,7 @@ class MusicAssistantProvider with ChangeNotifier {
         // Stop current audio immediately - fire and forget, but log errors.
         // Not user-initiated: the next track's stream/start follows shortly -
         // see PcmAudioPlayer.pause doc comment.
-        unawaited((_pcmAudioPlayer?.pause(isUserInitiated: false) ?? Future.value(false)).catchError((e) {
+        unawaited((_pcmAudioPlayer?.pause(isUserInitiated: false, discardIncoming: true) ?? Future.value(false)).catchError((e) {
           _logger.log('⚠️ PCM pause error on previous (non-blocking): $e');
           return false;
         }));

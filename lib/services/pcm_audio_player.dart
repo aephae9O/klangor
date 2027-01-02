@@ -89,6 +89,21 @@ class PcmAudioPlayer {
   // Each chunk is ~4KB, so max ~500 chunks
   static const int _maxBufferChunks = 500;
 
+  // After a skip the server keeps sending the old track for about a second.
+  // Audio arriving before this deadline is dropped instead of triggering
+  // auto-recovery. Cleared by play() (stream/start) or endSkipDiscard()
+  // (stream/end); the deadline only stops a failed skip from staying silent.
+  static const Duration _skipDiscardTimeout = Duration(seconds: 5);
+  DateTime? _discardUntil;
+
+  // Collect a small reserve (~200ms) before the first feed after a (re)start,
+  // so playback doesn't run dry between the first ~25ms chunks. The timer
+  // starts playback anyway if a stream is too short or slow to fill it.
+  static const int _prebufferChunks = 8;
+  static const Duration _prebufferTimeout = Duration(milliseconds: 300);
+  bool _isPrebuffering = false;
+  Timer? _prebufferTimer;
+
   // Software volume gain (0.0 = silent, 1.0 = full volume)
   double _volumeGain = 1.0;
 
@@ -213,6 +228,25 @@ class PcmAudioPlayer {
     _feedNextChunk();
   }
 
+  void _beginPrebuffer() {
+    _prebufferTimer?.cancel();
+    _isPrebuffering = true;
+    _prebufferTimer = Timer(_prebufferTimeout, () {
+      _isPrebuffering = false;
+      _feedNextChunk();
+    });
+  }
+
+  void _endPrebuffer() {
+    _prebufferTimer?.cancel();
+    _prebufferTimer = null;
+    _isPrebuffering = false;
+  }
+
+  /// The old stream has ended, so any audio from here on belongs to the next
+  /// track and must no longer be dropped (see [pause]'s discardIncoming).
+  void endSkipDiscard() => _discardUntil = null;
+
   /// Connect to a Sendspin audio data stream and start playback
   Future<bool> connectToStream(Stream<Uint8List> audioStream) async {
     if (_state == PcmPlayerState.error || _state == PcmPlayerState.idle) {
@@ -254,6 +288,21 @@ class PcmAudioPlayer {
     // This can happen when audio frames arrive before stream/start message (race condition)
     // We need to auto-recover in this case
     if (_shouldBlockFeeding) {
+      // Leftover audio of the track that was just skipped
+      final discardUntil = _discardUntil;
+      if (_state == PcmPlayerState.paused && discardUntil != null) {
+        if (DateTime.now().isBefore(discardUntil)) return;
+        _logger.log('PcmAudioPlayer: No new stream after skip - accepting audio again');
+        _discardUntil = null;
+      }
+
+      // The new stream's first chunks arrive while play() is still setting up
+      // the native player - keep them, play() feeds the buffer when done.
+      if (_state == PcmPlayerState.resuming) {
+        _addToBuffer(audioData);
+        return;
+      }
+
       // If we're paused and audio is arriving, this is likely a new stream
       // starting before the stream/start message. Queue for auto-recovery.
       // BUT: don't auto-recover if the user explicitly paused — the arriving
@@ -274,7 +323,7 @@ class PcmAudioPlayer {
         return;
       }
 
-      // For other blocking states (pausing, stopping, resuming), ignore
+      // For other blocking states (pausing, stopping), ignore
       return;
     }
 
@@ -308,6 +357,7 @@ class PcmAudioPlayer {
 
       _isStarted = true;
       _state = PcmPlayerState.playing;
+      _beginPrebuffer();
       _startElapsedTimeTimer();
       _logger.log('PcmAudioPlayer: Auto-recovery from pause successful');
 
@@ -333,6 +383,7 @@ class PcmAudioPlayer {
       _isStarted = true;
       _state = PcmPlayerState.playing;
       _playbackStartTime = DateTime.now();
+      _beginPrebuffer();
       _startElapsedTimeTimer();
       _logger.log('PcmAudioPlayer: Started playback');
     } catch (e) {
@@ -374,6 +425,10 @@ class PcmAudioPlayer {
   /// This enables faster pause response by minimizing buffered audio
   Future<void> _feedNextChunk() async {
     if (_isFeeding || _audioBuffer.isEmpty || _shouldBlockFeeding) return;
+    if (_isPrebuffering) {
+      if (_audioBuffer.length < _prebufferChunks) return;
+      _endPrebuffer();
+    }
 
     _isFeeding = true;
     _feedCompleter = Completer<void>();
@@ -542,6 +597,7 @@ class PcmAudioPlayer {
   /// Start playback (if paused or ready)
   /// Returns true if playback started successfully
   Future<bool> play() async {
+    _discardUntil = null;
     if (_state == PcmPlayerState.error) return false;
     if (isTransitioning) {
       _logger.log('PcmAudioPlayer: Cannot play - operation in progress (state: $_state)');
@@ -572,6 +628,7 @@ class PcmAudioPlayer {
       }
 
       _state = PcmPlayerState.playing;
+      _beginPrebuffer();
       _startElapsedTimeTimer();
 
       // Resume feeding - new audio will come from stream
@@ -608,7 +665,13 @@ class PcmAudioPlayer {
   /// can arrive before the official "stream start" message clears
   /// _userPaused, and _onAudioData's auto-recovery check
   /// (`_state == paused && !_userPaused`) silently drops it forever.
-  Future<bool> pause({bool isUserInitiated = true}) async {
+  ///
+  /// [discardIncoming] is for skips: drops the old track's leftover audio
+  /// until the next stream starts, instead of auto-recovering into it with an
+  /// empty buffer (audible as ~1s of crackling).
+  Future<bool> pause({bool isUserInitiated = true, bool discardIncoming = false}) async {
+    if (discardIncoming) _discardUntil = DateTime.now().add(_skipDiscardTimeout);
+
     if (_state != PcmPlayerState.playing) {
       _logger.log('PcmAudioPlayer: Cannot pause - not playing (state: $_state)');
       return false;
@@ -621,6 +684,7 @@ class PcmAudioPlayer {
     _state = PcmPlayerState.pausing;
 
     // Clear our buffer - no more data will be fed
+    _endPrebuffer();
     _audioBuffer.clear();
 
     // Clear feed callback to prevent native from triggering more feeds
@@ -667,6 +731,8 @@ class PcmAudioPlayer {
     // Set stopping state to block any in-flight feed operations
     _state = PcmPlayerState.stopping;
     _isStarted = false;
+    _discardUntil = null;
+    _endPrebuffer();
     _stopElapsedTimeTimer();
 
     // Clear the feed callback to prevent native code from triggering new feeds
@@ -729,6 +795,8 @@ class PcmAudioPlayer {
     // Set stopping state to block any feed operations
     _state = PcmPlayerState.stopping;
     _isStarted = false;
+    _discardUntil = null;
+    _endPrebuffer();
     _stopElapsedTimeTimer();
 
     // Clear the feed callback first
